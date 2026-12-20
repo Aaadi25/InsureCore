@@ -1,0 +1,41 @@
+services:
+  - type: web
+    name: insurecore-analytics
+    runtime: docker
+    rootDir: analytics-py
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: ANALYTICS_SERVICE_TOKEN
+        generateValue: true
+  - type: web
+    name: insurecore-api
+    runtime: docker
+    rootDir: api
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: WEBHOOK_SIGNING_SECRET
+        generateValue: true
+      - key: ANALYTICS_SERVICE_TOKEN
+        sync: false
+      - key: ANALYTICS_SERVICE_URL
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: APP_URL
+        sync: false
+  - type: web
+    name: insurecore-web
+    runtime: docker
+    rootDir: web
+    plan: free
+    envVars:
+      - key: API_URL
+        sync: false
