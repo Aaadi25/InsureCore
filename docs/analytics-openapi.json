@@ -1,0 +1,621 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "InsureCore Engine & Analytics",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/v1/engine/quote": {
+      "post": {
+        "summary": "Engine Quote",
+        "description": "Premium + referral decision (Decimal, versioned rules). Referred quotes need a human underwriter; nothing is auto-declined except age < 18.",
+        "operationId": "engine_quote_v1_engine_quote_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuoteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuoteResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/v1/engine/eligibility": {
+      "post": {
+        "summary": "Engine Eligibility",
+        "description": "Same rules as the transactional check in Express (shared golden cases). Useful for what-if checks and audits.",
+        "operationId": "engine_eligibility_v1_engine_eligibility_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EligibilityRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/health": {
+      "get": {
+        "summary": "Health",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ready": {
+      "get": {
+        "summary": "Ready",
+        "operationId": "ready_ready_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/metrics": {
+      "get": {
+        "summary": "Metrics",
+        "operationId": "metrics_metrics_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/analytics/claims": {
+      "post": {
+        "summary": "Claims Analytics",
+        "description": "Volumes, processing time, anomaly indicators, risk by line. Advisory only: never makes underwriting or claim decisions.",
+        "operationId": "claims_analytics_v1_analytics_claims_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimsAnalyticsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ClaimIn": {
+        "properties": {
+          "claim_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Claim Id"
+          },
+          "policy_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Policy Id"
+          },
+          "line": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Line"
+          },
+          "coverage": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Coverage"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "submitted",
+              "incomplete",
+              "under_review",
+              "approved",
+              "rejected",
+              "appealed",
+              "settled",
+              "withdrawn"
+            ],
+            "title": "Status"
+          },
+          "amount_claimed": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount Claimed"
+          },
+          "approved_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved Amount"
+          },
+          "incident_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Incident Date"
+          },
+          "policy_start": {
+            "type": "string",
+            "format": "date",
+            "title": "Policy Start"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "settled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settled At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "claim_id",
+          "policy_id",
+          "line",
+          "coverage",
+          "status",
+          "amount_claimed",
+          "incident_date",
+          "policy_start",
+          "created_at"
+        ],
+        "title": "ClaimIn"
+      },
+      "ClaimsAnalyticsRequest": {
+        "properties": {
+          "claims": {
+            "items": {
+              "$ref": "#/components/schemas/ClaimIn"
+            },
+            "type": "array",
+            "maxItems": 10000,
+            "title": "Claims"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "claims"
+        ],
+        "title": "ClaimsAnalyticsRequest",
+        "description": "The Express API sends ONE organization's claims, pseudonymous ids only. This service stores nothing."
+      },
+      "Coverage": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Limit"
+          },
+          "deductible": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Deductible"
+          },
+          "exclusions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Exclusions",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "limit",
+          "deductible"
+        ],
+        "title": "Coverage"
+      },
+      "EligibilityRequest": {
+        "properties": {
+          "policyStatus": {
+            "type": "string",
+            "enum": [
+              "active",
+              "cancelled",
+              "expired"
+            ],
+            "title": "Policystatus"
+          },
+          "effectiveFrom": {
+            "type": "string",
+            "format": "date",
+            "title": "Effectivefrom"
+          },
+          "effectiveTo": {
+            "type": "string",
+            "format": "date",
+            "title": "Effectiveto"
+          },
+          "incidentDate": {
+            "type": "string",
+            "format": "date",
+            "title": "Incidentdate"
+          },
+          "reportedDate": {
+            "type": "string",
+            "format": "date",
+            "title": "Reporteddate"
+          },
+          "cause": {
+            "type": "string",
+            "pattern": "^[a-z_]{2,40}$",
+            "title": "Cause"
+          },
+          "amountClaimed": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amountclaimed"
+          },
+          "coverage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Coverage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "policyStatus",
+          "effectiveFrom",
+          "effectiveTo",
+          "incidentDate",
+          "reportedDate",
+          "cause",
+          "amountClaimed",
+          "coverage"
+        ],
+        "title": "EligibilityRequest"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "QuoteRequest": {
+        "properties": {
+          "line": {
+            "type": "string",
+            "enum": [
+              "motor",
+              "home",
+              "health",
+              "travel"
+            ],
+            "title": "Line"
+          },
+          "rule_version": {
+            "type": "string",
+            "enum": [
+              "v1",
+              "v2"
+            ],
+            "title": "Rule Version"
+          },
+          "sum_insured": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Sum Insured"
+          },
+          "term_months": {
+            "type": "integer",
+            "enum": [
+              6,
+              12
+            ],
+            "title": "Term Months"
+          },
+          "age": {
+            "type": "integer",
+            "maximum": 120.0,
+            "minimum": 0.0,
+            "title": "Age"
+          },
+          "risk": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Risk"
+          },
+          "claims_history": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Claims History",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "line",
+          "rule_version",
+          "sum_insured",
+          "term_months",
+          "age",
+          "risk"
+        ],
+        "title": "QuoteRequest"
+      },
+      "QuoteResponse": {
+        "properties": {
+          "premium": {
+            "type": "string",
+            "title": "Premium"
+          },
+          "rule_version": {
+            "type": "string",
+            "title": "Rule Version"
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "quoted",
+              "referred",
+              "declined"
+            ],
+            "title": "Decision"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasons"
+          },
+          "breakdown": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Breakdown"
+          }
+        },
+        "type": "object",
+        "required": [
+          "premium",
+          "rule_version",
+          "decision",
+          "reasons",
+          "breakdown"
+        ],
+        "title": "QuoteResponse"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    },
+    "securitySchemes": {
+      "APIKeyHeader": {
+        "type": "apiKey",
+        "description": "Shared service-to-service token (ANALYTICS_SERVICE_TOKEN)",
+        "in": "header",
+        "name": "X-Service-Token"
+      }
+    }
+  }
+}

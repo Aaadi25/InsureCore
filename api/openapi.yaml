@@ -1,0 +1,2402 @@
+openapi: 3.0.3
+info:
+  title: InsureCore API
+  version: 1.0.0
+  description: 'InsureCore: digital insurance policy, underwriting and claims platform (synthetic data only). All business routes live under `/api/v1/orgs/{orgId}` (tenant). Responses: `{data, meta?}`;
+    errors: `{error:{code,message,details?,requestId}}`. Every response carries `x-request-id`. Pagination: `?page&limit` (max 100). Versioning: URL prefix `/api/v1`. Unsafe money operations accept/require
+    an `Idempotency-Key` header; a replay returns the stored response with `Idempotent-Replayed: true`. Mocks (clearly labelled): payment sandbox, identity verification, email/SMS sandbox, object storage
+    fallback.'
+servers:
+- url: http://localhost:4000
+  description: Local
+- url: https://insurecore-api.onrender.com
+  description: Render (example; replace with your URL)
+security:
+- bearerAuth: []
+paths:
+  /health:
+    get:
+      summary: Liveness probe
+      tags:
+      - Ops
+      responses:
+        '200':
+          description: Process is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+      security: []
+  /ready:
+    get:
+      summary: Readiness probe (checks PostgreSQL)
+      tags:
+      - Ops
+      responses:
+        '200':
+          description: Ready
+        '503':
+          description: Dependency unavailable
+      security: []
+  /metrics:
+    get:
+      summary: Prometheus metrics
+      tags:
+      - Ops
+      responses:
+        '200':
+          description: Prometheus text format
+      description: If METRICS_TOKEN is configured, send it as a Bearer token.
+      security: []
+  /api/v1/auth/signup:
+    post:
+      summary: Create an account and a new organization (caller becomes admin)
+      tags:
+      - Auth
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AuthResult'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          description: EMAIL_TAKEN
+        '429':
+          $ref: '#/components/responses/RateLimited'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SignupRequest'
+            example:
+              email: ada@example.com
+              password: correct-horse-battery
+              name: Ada
+              orgName: Acme
+      security: []
+  /api/v1/auth/login:
+    post:
+      summary: Log in
+      tags:
+      - Auth
+      responses:
+        '200':
+          description: Tokens
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AuthResult'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+      description: 'Wrong password and unknown email return the same error. Rate limit: 20 requests/minute per IP on auth endpoints.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      security: []
+  /api/v1/auth/refresh:
+    post:
+      summary: Rotate a refresh token
+      tags:
+      - Auth
+      responses:
+        '200':
+          description: New token pair
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Tokens'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: Invalid/expired token, or TOKEN_REUSE_DETECTED (the whole token family is revoked)
+        '429':
+          $ref: '#/components/responses/RateLimited'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      security: []
+  /api/v1/auth/logout:
+    post:
+      summary: Revoke the refresh-token family
+      tags:
+      - Auth
+      responses:
+        '204':
+          description: Logged out
+        '400':
+          $ref: '#/components/responses/ValidationError'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      security: []
+  /api/v1/auth/me:
+    get:
+      summary: Current user, memberships and platform-admin flag
+      tags:
+      - Auth
+      responses:
+        '200':
+          description: Profile
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Me'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+  /api/v1/invitations/accept:
+    post:
+      summary: Accept an invitation (signed-in user whose email matches)
+      tags:
+      - Invitations
+      responses:
+        '200':
+          description: Joined
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      orgId:
+                        type: string
+                        format: uuid
+                      role:
+                        $ref: '#/components/schemas/Role'
+        '400':
+          description: INVALID_INVITATION (wrong user, used, revoked or expired)
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - token
+              properties:
+                token:
+                  type: string
+  /api/v1/admin/overview:
+    get:
+      summary: Platform counts (no tenant content)
+      tags:
+      - Admin
+      responses:
+        '200':
+          description: Counts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/admin/organizations:
+    get:
+      summary: List organizations (metadata only)
+      tags:
+      - Admin
+      responses:
+        '200':
+          description: Page
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      parameters:
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/limit'
+  /api/v1/admin/users/{id}/active:
+    patch:
+      summary: Enable/disable a user (revokes sessions when disabling)
+      tags:
+      - Admin
+      responses:
+        '204':
+          description: Updated
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - isActive
+              properties:
+                isActive:
+                  type: boolean
+      parameters:
+      - $ref: '#/components/parameters/uuidId'
+  /api/v1/admin/failed-jobs:
+    get:
+      summary: Dead-letter ledger
+      tags:
+      - Admin
+      responses:
+        '200':
+          description: Failed jobs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/admin/failed-jobs/{id}/replay:
+    post:
+      summary: Replay a failed notification job
+      tags:
+      - Admin
+      responses:
+        '202':
+          description: Re-enqueued
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          description: NOT_REPLAYABLE
+      parameters:
+      - $ref: '#/components/parameters/intId'
+  /api/v1/orgs/{orgId}/invitations:
+    get:
+      summary: List invitations (admin)
+      tags:
+      - Invitations
+      responses:
+        '200':
+          description: Invitations
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      parameters:
+      - $ref: '#/components/parameters/orgId'
+    post:
+      summary: Invite by email (admin). The raw token is returned once.
+      tags:
+      - Invitations
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: ALREADY_MEMBER / INVITE_PENDING
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - email
+              - role
+              properties:
+                email:
+                  type: string
+                  format: email
+                role:
+                  enum:
+                  - agent
+                  - underwriter
+                  - claims_officer
+                  - finance_officer
+                  - policyholder
+      parameters:
+      - $ref: '#/components/parameters/orgId'
+  /api/v1/orgs/{orgId}/invitations/{id}:
+    delete:
+      summary: Revoke a pending invitation
+      tags:
+      - Invitations
+      responses:
+        '204':
+          description: Revoked
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      parameters:
+      - $ref: '#/components/parameters/orgId'
+      - $ref: '#/components/parameters/uuidId'
+  /api/v1/orgs/{orgId}/teams:
+    get:
+      summary: List teams
+      tags:
+      - Teams
+      responses:
+        '200':
+          description: Teams
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      parameters:
+      - $ref: '#/components/parameters/orgId'
+    post:
+      summary: Create a team
+      tags:
+      - Teams
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: TEAM_NAME_TAKEN
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - name
+              properties:
+                name:
+                  type: string
+      parameters:
+      - $ref: '#/components/parameters/orgId'
+  /api/v1/orgs/{orgId}/teams/{teamId}/members:
+    post:
+      summary: Add a team member
+      tags:
+      - Teams
+      responses:
+        '204':
+          description: Added
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          description: INVALID_REFERENCE
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - userId
+              properties:
+                userId:
+                  type: string
+                  format: uuid
+      parameters:
+      - $ref: '#/components/parameters/orgId'
+      - $ref: '#/components/parameters/teamId'
+  /api/v1/orgs/{orgId}/teams/{teamId}/members/{userId}:
+    delete:
+      summary: Remove a team member
+      tags:
+      - Teams
+      responses:
+        '204':
+          description: Removed
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      parameters:
+      - $ref: '#/components/parameters/orgId'
+      - $ref: '#/components/parameters/teamId'
+      - name: userId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+  /api/v1/orgs/{orgId}/notifications:
+    get:
+      summary: My notifications
+      tags:
+      - Notifications
+      responses:
+        '200':
+          description: Page
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      parameters:
+      - $ref: '#/components/parameters/orgId'
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/limit'
+      - name: unread
+        in: query
+        schema:
+          enum:
+          - 'true'
+          - 'false'
+  /api/v1/orgs/{orgId}/notifications/{id}/read:
+    post:
+      summary: Mark a notification as read
+      tags:
+      - Notifications
+      responses:
+        '204':
+          description: Marked
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      parameters:
+      - $ref: '#/components/parameters/orgId'
+      - $ref: '#/components/parameters/uuidId'
+  /api/v1/orgs/{orgId}/audit-logs:
+    get:
+      summary: Audit log (admin)
+      tags:
+      - Audit
+      responses:
+        '200':
+          description: Page
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      parameters:
+      - $ref: '#/components/parameters/orgId'
+      - $ref: '#/components/parameters/page'
+      - $ref: '#/components/parameters/limit'
+      - name: action
+        in: query
+        schema:
+          type: string
+      - name: outcome
+        in: query
+        schema:
+          enum:
+          - success
+          - denied
+          - failure
+  /api/v1/orgs/{orgId}/events:
+    get:
+      summary: Server-Sent Events stream for this organization
+      tags:
+      - Realtime
+      responses:
+        '200':
+          description: 'text/event-stream: claim.submit, claim.assign, claim.approve, claim.settle ... (staff only), notification.created (own only)'
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      parameters:
+      - $ref: '#/components/parameters/orgId'
+  /api/v1/orgs/{orgId}/members:
+    get:
+      summary: List members of this organization
+      tags:
+      - Teams
+      parameters:
+      - $ref: '#/components/parameters/orgId'
+      responses:
+        '200':
+          description: Members
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        name:
+                          type: string
+                        email:
+                          type: string
+                        role:
+                          $ref: '#/components/schemas/Role'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/orgs/{orgId}/ai/status:
+    get:
+      tags:
+      - AI
+      summary: AI status and prompt versions
+      description: Reports provider, whether it is the mock, and prompt versions.
+      security:
+      - bearerAuth: []
+      parameters:
+      - &id001
+        name: orgId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: OK
+        '400': &id002
+          description: Validation error
+        '401': &id003
+          description: Unauthenticated
+        '404': &id004
+          description: Not found / not a member
+        '429': &id005
+          description: Rate limited
+        '503': &id006
+          description: 'AI_UNAVAILABLE or AI_DISABLED: core features unaffected'
+  /api/v1/orgs/{orgId}/ai/tools:
+    get:
+      tags:
+      - AI
+      summary: Tool catalog (MCP-style)
+      description: name, description, access (read/write), requiredPermission, requiresApproval and JSON Schema for each tool.
+      security:
+      - bearerAuth: []
+      parameters:
+      - *id001
+      responses:
+        '200':
+          description: OK
+        '400': *id002
+        '401': *id003
+        '404': *id004
+        '429': *id005
+        '503': *id006
+  /api/v1/orgs/{orgId}/ai/reindex:
+    post:
+      tags:
+      - AI
+      summary: Re-embed workspace records
+      description: 'Admin only. Idempotent: unchanged chunks are skipped.'
+      security:
+      - bearerAuth: []
+      parameters:
+      - *id001
+      responses:
+        '200':
+          description: OK
+        '400': *id002
+        '401': *id003
+        '404': *id004
+        '429': *id005
+        '503': *id006
+  /api/v1/orgs/{orgId}/ai/ask:
+    post:
+      tags:
+      - AI
+      summary: Ask a grounded question
+      description: 'Send `Accept: text/event-stream` for progressive events (meta, token, done); otherwise JSON. Answers always carry sources or a refusal. Rate limited per user (AI_RATE_LIMIT_PER_MIN).'
+      security:
+      - bearerAuth: []
+      parameters:
+      - *id001
+      responses:
+        '200':
+          description: OK
+        '400': *id002
+        '401': *id003
+        '404': *id004
+        '429': *id005
+        '503': *id006
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - question
+              properties:
+                question:
+                  type: string
+                  minLength: 3
+                  maxLength: 500
+                policyId:
+                  type: string
+                  format: uuid
+              additionalProperties: false
+  /api/v1/orgs/{orgId}/ai/feedback:
+    post:
+      tags:
+      - AI
+      summary: Rate an answer / submit a correction
+      description: Only the requester may rate. 204 on success.
+      security:
+      - bearerAuth: []
+      parameters:
+      - *id001
+      responses:
+        '204':
+          description: OK
+        '400': *id002
+        '401': *id003
+        '404': *id004
+        '429': *id005
+        '503': *id006
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - requestId
+              - rating
+              properties:
+                requestId:
+                  type: string
+                  format: uuid
+                rating:
+                  enum:
+                  - 1
+                  - -1
+                correction:
+                  type: string
+                  maxLength: 2000
+  /api/v1/orgs/{orgId}/ai/agent/runs:
+    post:
+      tags:
+      - AI
+      summary: Plan an agent run
+      description: Model proposes tool calls; they are validated (allowlist, schema, same policy, caller permissions). Write steps wait for approval. Unsafe proposals end `escalated` with nothing executed.
+      security:
+      - bearerAuth: []
+      parameters:
+      - *id001
+      responses:
+        '201':
+          description: OK
+        '400': *id002
+        '401': *id003
+        '404': *id004
+        '429': *id005
+        '503': *id006
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - goal
+              - policyId
+              properties:
+                goal:
+                  type: string
+                  maxLength: 1000
+                policyId:
+                  type: string
+                  format: uuid
+  /api/v1/orgs/{orgId}/ai/agent/runs/{runId}:
+    get:
+      tags:
+      - AI
+      summary: Get an agent run
+      description: Creator and admins only.
+      security:
+      - bearerAuth: []
+      parameters:
+      - *id001
+      - &id007
+        name: runId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: OK
+        '400': *id002
+        '401': *id003
+        '404': *id004
+        '429': *id005
+        '503': *id006
+  /api/v1/orgs/{orgId}/ai/agent/runs/{runId}/approve:
+    post:
+      tags:
+      - AI
+      summary: Approve and execute
+      description: 'Human approval. Idempotent: each step runs exactly once, retries return the completed run.'
+      security:
+      - bearerAuth: []
+      parameters:
+      - *id001
+      - *id007
+      responses:
+        '200':
+          description: OK
+        '400': *id002
+        '401': *id003
+        '404': *id004
+        '429': *id005
+        '503': *id006
+  /api/v1/orgs/{orgId}/ai/agent/runs/{runId}/reject:
+    post:
+      tags:
+      - AI
+      summary: Reject a plan
+      description: Only while awaiting approval.
+      security:
+      - bearerAuth: []
+      parameters:
+      - *id001
+      - *id007
+      responses:
+        '200':
+          description: OK
+        '400': *id002
+        '401': *id003
+        '404': *id004
+        '429': *id005
+        '503': *id006
+  /api/v1/orgs/{orgId}/products:
+    get:
+      summary: List active products with coverages
+      tags:
+      - Catalog
+      parameters:
+      - &id008
+        $ref: '#/components/parameters/OrgId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+        '400': &id009
+          $ref: '#/components/responses/ValidationError'
+        '401': &id010
+          $ref: '#/components/responses/Unauthenticated'
+        '403': &id011
+          $ref: '#/components/responses/Forbidden'
+        '404': &id012
+          $ref: '#/components/responses/NotFound'
+    post:
+      summary: Create a product (admin/underwriter)
+      tags:
+      - Catalog
+      parameters:
+      - *id008
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+        '409': &id013
+          $ref: '#/components/responses/Conflict'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductCreate'
+  /api/v1/orgs/{orgId}/insured:
+    get:
+      summary: List insured parties (masked; policyholders see only themselves)
+      tags:
+      - Catalog
+      parameters:
+      - *id008
+      - &id014
+        name: page
+        in: query
+        schema:
+          type: integer
+      - &id015
+        name: limit
+        in: query
+        schema:
+          type: integer
+          maximum: 100
+      - &id016
+        name: status
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Insured'
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+    post:
+      summary: Register an insured party
+      tags:
+      - Catalog
+      parameters:
+      - *id008
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Insured'
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+        '409': *id013
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InsuredCreate'
+  /api/v1/orgs/{orgId}/insured/{id}/verify:
+    post:
+      summary: Run identity verification (MOCK KYC provider; IDs ending 0000 fail)
+      tags:
+      - Catalog
+      parameters:
+      - *id008
+      - &id017
+        $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Insured'
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+  /api/v1/orgs/{orgId}/quotes:
+    get:
+      summary: List quotes (scoped)
+      tags:
+      - Quotes
+      parameters:
+      - *id008
+      - *id014
+      - *id015
+      - *id016
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Quote'
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+    post:
+      summary: Request a quote (premium from the Python rating engine)
+      tags:
+      - Quotes
+      parameters:
+      - *id008
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Quote'
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+        '503':
+          description: Rating engine unavailable (ANALYTICS_UNAVAILABLE)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuoteCreate'
+  /api/v1/orgs/{orgId}/quotes/{id}/underwrite:
+    post:
+      summary: Underwriter decision on a referred quote
+      tags:
+      - Quotes
+      parameters:
+      - *id008
+      - *id017
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Quote'
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+        '409': *id013
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - decision
+              - reason
+              properties:
+                decision:
+                  type: string
+                  enum:
+                  - accept
+                  - decline
+                reason:
+                  type: string
+  /api/v1/orgs/{orgId}/policies:
+    get:
+      summary: 'List policies (scoped: own / own book / org)'
+      tags:
+      - Policies
+      parameters:
+      - *id008
+      - *id014
+      - *id015
+      - *id016
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Policy'
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+    post:
+      summary: Issue a policy from a quote (once per quote)
+      tags:
+      - Policies
+      parameters:
+      - *id008
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Policy'
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+        '409': *id013
+        '422': &id018
+          $ref: '#/components/responses/Unprocessable'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - quoteId
+              properties:
+                quoteId: &id020
+                  type: string
+                  format: uuid
+                effectiveFrom: &id022
+                  type: string
+                  format: date
+  /api/v1/orgs/{orgId}/policies/{id}:
+    get:
+      summary: Policy detail with coverages, premiums, endorsements, masked insured
+      tags:
+      - Policies
+      parameters:
+      - *id008
+      - *id017
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Policy'
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+  /api/v1/orgs/{orgId}/policies/{id}/renew:
+    post:
+      summary: 'Renew (window: 60 days before to 30 after expiry; once)'
+      tags:
+      - Policies
+      parameters:
+      - *id008
+      - *id017
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Policy'
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+        '409': *id013
+        '422': *id018
+  /api/v1/orgs/{orgId}/policies/{id}/endorsements:
+    post:
+      summary: Request an endorsement (pro-rata premium delta)
+      tags:
+      - Policies
+      parameters:
+      - *id008
+      - *id017
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+        '422': *id018
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EndorsementCreate'
+  /api/v1/orgs/{orgId}/endorsements/{id}/decision:
+    post:
+      summary: Approve/reject an endorsement (underwriter; maker-checker)
+      tags:
+      - Policies
+      parameters:
+      - *id008
+      - *id017
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+        '409': *id013
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - approve
+              - reason
+              properties:
+                approve:
+                  type: boolean
+                reason:
+                  type: string
+  /api/v1/orgs/{orgId}/premiums/{id}/pay:
+    post:
+      summary: Pay a premium via the MOCK payment sandbox (Idempotency-Key required)
+      tags:
+      - Payments
+      parameters:
+      - *id008
+      - *id017
+      - &id019
+        $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Payment'
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+        '409': *id013
+        '402':
+          description: Declined by sandbox
+  /api/v1/orgs/{orgId}/claims:
+    get:
+      summary: List claims (scoped)
+      tags:
+      - Claims
+      parameters:
+      - *id008
+      - *id014
+      - *id015
+      - *id016
+      - name: assignedToMe
+        in: query
+        schema:
+          type: string
+          enum:
+          - 'true'
+          - 'false'
+      - name: q
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Claim'
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+    post:
+      summary: 'Submit a claim (eligibility: dates, coverage, exclusions, deductible, 90-day reporting)'
+      tags:
+      - Claims
+      parameters:
+      - *id008
+      - *id019
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Claim'
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+        '409': *id013
+        '422': *id018
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClaimCreate'
+  /api/v1/orgs/{orgId}/claims/{id}:
+    get:
+      summary: Claim detail (documents hidden from agents/underwriters)
+      tags:
+      - Claims
+      parameters:
+      - *id008
+      - *id017
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Claim'
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+  /api/v1/orgs/{orgId}/claims/{id}/timeline:
+    get:
+      summary: Immutable audit timeline of the claim
+      tags:
+      - Claims
+      parameters:
+      - *id008
+      - *id017
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+  /api/v1/orgs/{orgId}/claims/{id}/assign:
+    post:
+      summary: Completeness check + assignment (incomplete if evidence missing)
+      tags:
+      - Claims
+      parameters:
+      - *id008
+      - *id017
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Claim'
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+        '409': *id013
+        '422': *id018
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - version
+              properties:
+                version:
+                  type: integer
+                assigneeId: *id020
+  /api/v1/orgs/{orgId}/claims/{id}/assessment:
+    post:
+      summary: Record an assessment (assigned officer)
+      tags:
+      - Claims
+      parameters:
+      - *id008
+      - *id017
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+        '422': *id018
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - recommendation
+              - assessedAmount
+              properties:
+                recommendation:
+                  type: string
+                  enum:
+                  - approve
+                  - reject
+                assessedAmount: &id021
+                  type: string
+                  pattern: ^\d{1,12}(\.\d{1,2})?$
+                  example: '2500.00'
+                notes:
+                  type: string
+  /api/v1/orgs/{orgId}/claims/{id}/decision:
+    post:
+      summary: Approve/reject (exactly once per stage; appeal needs a different officer)
+      tags:
+      - Claims
+      parameters:
+      - *id008
+      - *id017
+      - *id019
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Claim'
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+        '409': *id013
+        '422': *id018
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Decision'
+  /api/v1/orgs/{orgId}/claims/{id}/appeal:
+    post:
+      summary: Appeal a rejected claim (claimant, within 30 days, once)
+      tags:
+      - Claims
+      parameters:
+      - *id008
+      - *id017
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Claim'
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+        '409': *id013
+        '422': *id018
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - reason
+              properties:
+                reason:
+                  type: string
+                  minLength: 10
+  /api/v1/orgs/{orgId}/claims/{id}/settlement:
+    post:
+      summary: Pay the settlement (finance; Idempotency-Key required; never twice)
+      tags:
+      - Payments
+      parameters:
+      - *id008
+      - *id017
+      - *id019
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      claim:
+                        $ref: '#/components/schemas/Claim'
+                      payment:
+                        $ref: '#/components/schemas/Payment'
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+        '409': *id013
+        '422': *id018
+        '402':
+          description: Declined by sandbox
+        '503':
+          description: Payment provider unavailable; retry with same key
+  /api/v1/orgs/{orgId}/claims/{id}/documents:
+    post:
+      summary: Upload evidence (base64, max 2 MB, magic-byte checked)
+      tags:
+      - Documents
+      parameters:
+      - *id008
+      - *id017
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+        '413':
+          description: Too large
+        '422': *id018
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DocumentUpload'
+  /api/v1/orgs/{orgId}/documents/{docId}/content:
+    get:
+      summary: Download evidence (authorised + audited; no public URLs)
+      tags:
+      - Documents
+      parameters:
+      - *id008
+      - name: docId
+        in: path
+        required: true
+        schema: *id020
+      responses:
+        '200':
+          description: File bytes
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+  /api/v1/orgs/{orgId}/documents/{docId}:
+    delete:
+      summary: Soft-delete evidence (uploader, before review)
+      tags:
+      - Documents
+      parameters:
+      - *id008
+      - name: docId
+        in: path
+        required: true
+        schema: *id020
+      responses:
+        '204':
+          description: Deleted
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+  /api/v1/orgs/{orgId}/dashboard:
+    get:
+      summary: Role-scoped dashboard numbers
+      tags:
+      - Reports
+      parameters:
+      - *id008
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+  /api/v1/orgs/{orgId}/claims-analytics:
+    get:
+      summary: Claims analytics from the Python service (advisory only)
+      tags:
+      - Reports
+      parameters:
+      - *id008
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+        '503':
+          description: Analytics unavailable
+  /api/v1/orgs/{orgId}/ai/mcp:
+    post:
+      summary: MCP-compatible JSON-RPC adapter (read-only tools)
+      tags:
+      - AI
+      parameters:
+      - *id008
+      responses:
+        '200':
+          description: JSON-RPC response
+        '400': *id009
+        '401': *id010
+        '403': *id011
+        '404': *id012
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+  /api/v1/webhooks/payments:
+    post:
+      summary: Payment provider callback (HMAC signed, replay-protected, deduplicated)
+      tags:
+      - Webhooks
+      security: []
+      description: 'Headers: `X-WS-Timestamp` (unix seconds, within 300 s) and `X-WS-Signature` = hex HMAC-SHA256(WEBHOOK_SIGNING_SECRET, "<timestamp>.<raw body>"). Duplicate event ids return 200 {duplicate:true};
+        first delivery 202. Final payment states are never overwritten.'
+      parameters:
+      - name: X-WS-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: X-WS-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentWebhook'
+      responses:
+        '200':
+          description: Duplicate, ignored
+        '202':
+          description: Accepted
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          description: Invalid signature
+        '404':
+          $ref: '#/components/responses/NotFound'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 15-minute access token from /auth/login. Refresh with /auth/refresh.
+  schemas:
+    Role:
+      type: string
+      enum:
+      - admin
+      - agent
+      - underwriter
+      - claims_officer
+      - finance_officer
+      - policyholder
+    PageMeta:
+      type: object
+      properties:
+        page:
+          type: integer
+        limit:
+          type: integer
+        total:
+          type: integer
+    Error:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          - message
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            details: {}
+            requestId:
+              type: string
+    SignupRequest:
+      type: object
+      required:
+      - email
+      - password
+      - name
+      - orgName
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 10
+          maxLength: 128
+        name:
+          type: string
+        orgName:
+          type: string
+    LoginRequest:
+      type: object
+      required:
+      - email
+      - password
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+    RefreshRequest:
+      type: object
+      required:
+      - refreshToken
+      properties:
+        refreshToken:
+          type: string
+    Tokens:
+      type: object
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        expiresIn:
+          type: integer
+          example: 900
+    AuthResult:
+      allOf:
+      - $ref: '#/components/schemas/Tokens'
+      - type: object
+        properties:
+          user:
+            type: object
+          organization:
+            type: object
+          memberships:
+            type: array
+            items:
+              type: object
+    Me:
+      type: object
+      properties:
+        user:
+          type: object
+        isPlatformAdmin:
+          type: boolean
+        memberships:
+          type: array
+          items:
+            type: object
+            properties:
+              org_id:
+                type: string
+                format: uuid
+              name:
+                type: string
+              slug:
+                type: string
+              role:
+                $ref: '#/components/schemas/Role'
+    Money: *id021
+    ClaimStatus:
+      type: string
+      enum:
+      - submitted
+      - incomplete
+      - under_review
+      - approved
+      - rejected
+      - appealed
+      - settled
+      - withdrawn
+      description: 'State machine enforced in API and by a DB trigger: submitted->under_review|incomplete|withdrawn; incomplete->submitted|withdrawn; under_review->approved|rejected|incomplete; rejected->appealed;
+        appealed->approved|rejected; approved->settled.'
+    ProductCreate:
+      type: object
+      required:
+      - code
+      - name
+      - line
+      - coverages
+      properties:
+        code:
+          type: string
+          example: MOTOR_STD
+        name:
+          type: string
+        line:
+          type: string
+          enum:
+          - motor
+          - home
+          - health
+          - travel
+        ruleVersion:
+          type: string
+          enum:
+          - v1
+          - v2
+        coverages:
+          type: array
+          items:
+            type: object
+            required:
+            - code
+            - name
+            - limitRatio
+            - deductible
+            properties:
+              code:
+                type: string
+              name:
+                type: string
+              limitRatio:
+                type: number
+                maximum: 1
+              deductible:
+                $ref: '#/components/schemas/Money'
+              exclusions:
+                type: array
+                items:
+                  type: string
+              requiredDocs:
+                type: array
+                items:
+                  type: string
+                  enum:
+                  - invoice
+                  - photo
+                  - police_report
+                  - medical_report
+                  - id_proof
+                  - other
+    InsuredCreate:
+      type: object
+      required:
+      - fullName
+      - email
+      - dateOfBirth
+      - nationalId
+      properties:
+        fullName:
+          type: string
+        email:
+          type: string
+          format: email
+        dateOfBirth: *id022
+        nationalId:
+          type: string
+          pattern: ^\d{9,12}$
+          description: Synthetic only. Stored as HMAC + last 4; never returned in full.
+        userId: *id020
+    Insured:
+      type: object
+      properties:
+        id: *id020
+        fullName:
+          type: string
+        nationalId:
+          type: string
+          example: XXX-XX-1234
+        dateOfBirth:
+          type: string
+          example: 1985-**-**
+        kycStatus:
+          type: string
+          enum:
+          - pending
+          - verified
+          - failed
+    QuoteCreate:
+      type: object
+      required:
+      - insuredId
+      - productId
+      - sumInsured
+      - termMonths
+      - risk
+      properties:
+        insuredId: *id020
+        productId: *id020
+        sumInsured: *id021
+        termMonths:
+          type: integer
+          enum:
+          - 6
+          - 12
+        risk:
+          type: object
+          description: motor {vehicleAgeYears, annualKm} | home {construction, floodZone} | health {smoker} | travel {destinationRisk}
+    Quote:
+      type: object
+      properties:
+        id: *id020
+        premium: *id021
+        rule_version:
+          type: string
+        status:
+          type: string
+          enum:
+          - quoted
+          - referred
+          - accepted
+          - declined
+          - expired
+        breakdown:
+          type: object
+        valid_until: *id022
+    Policy:
+      type: object
+      properties:
+        id: *id020
+        policy_number:
+          type: string
+        status:
+          type: string
+          enum:
+          - active
+          - cancelled
+          - expired
+        effective_from: *id022
+        effective_to:
+          type: string
+          format: date
+          description: First uncovered day
+        sum_insured: *id021
+        premium: *id021
+        rule_version:
+          type: string
+        version:
+          type: integer
+    EndorsementCreate:
+      type: object
+      required:
+      - kind
+      - effectiveDate
+      - changes
+      properties:
+        kind:
+          type: string
+          enum:
+          - sum_insured_change
+          - address_change
+        effectiveDate: *id022
+        changes:
+          type: object
+    ClaimCreate:
+      type: object
+      required:
+      - policyId
+      - coverageCode
+      - cause
+      - incidentDate
+      - amountClaimed
+      properties:
+        policyId: *id020
+        coverageCode:
+          type: string
+          example: COLLISION
+        cause:
+          type: string
+          example: collision
+        incidentDate: *id022
+        amountClaimed: *id021
+        description:
+          type: string
+    Claim:
+      type: object
+      properties:
+        id: *id020
+        claim_number:
+          type: string
+        status:
+          $ref: '#/components/schemas/ClaimStatus'
+        amount_claimed: *id021
+        approved_amount:
+          type: string
+          nullable: true
+        version:
+          type: integer
+        missingDocuments:
+          type: array
+          items:
+            type: string
+    Decision:
+      type: object
+      required:
+      - version
+      - decision
+      - reason
+      properties:
+        version:
+          type: integer
+        decision:
+          type: string
+          enum:
+          - approved
+          - rejected
+        amount: *id021
+        reason:
+          type: string
+          minLength: 3
+    DocumentUpload:
+      type: object
+      required:
+      - docType
+      - filename
+      - contentType
+      - contentBase64
+      properties:
+        docType:
+          type: string
+          enum:
+          - invoice
+          - photo
+          - police_report
+          - medical_report
+          - id_proof
+          - other
+        filename:
+          type: string
+        contentType:
+          type: string
+          enum:
+          - image/png
+          - image/jpeg
+          - application/pdf
+          - text/plain
+        contentBase64:
+          type: string
+          description: Max 2 MB decoded; magic bytes must match contentType
+    Payment:
+      type: object
+      properties:
+        id: *id020
+        amount: *id021
+        status:
+          type: string
+          enum:
+          - pending
+          - succeeded
+          - failed
+        provider:
+          type: string
+          example: mock-sandbox
+        provider_ref:
+          type: string
+    PaymentWebhook:
+      type: object
+      required:
+      - id
+      - orgId
+      - paymentId
+      - type
+      properties:
+        id:
+          type: string
+          description: Provider event id (dedupe key)
+        orgId: *id020
+        paymentId: *id020
+        type:
+          type: string
+          enum:
+          - payment.succeeded
+          - payment.failed
+        providerRef:
+          type: string
+  parameters:
+    orgId:
+      name: orgId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: Non-members get 404 (existence is not leaked).
+    teamId:
+      name: teamId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    uuidId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    intId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+    page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: *id020
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 100
+      description: Replays return the stored response; same key + different body = 422
+    OrgId:
+      name: orgId
+      in: path
+      required: true
+      schema: *id020
+  responses:
+    ValidationError:
+      description: Validation failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: Invalid request
+              requestId: 3f1c2d1e-5a0b-4c43-9a43-0f2f6f3a9b11
+              details:
+              - path: email
+                message: Invalid email
+    Unauthenticated:
+      description: Missing/invalid/expired token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: UNAUTHENTICATED
+              message: Authentication required
+              requestId: 3f1c2d1e-5a0b-4c43-9a43-0f2f6f3a9b11
+    Forbidden:
+      description: Role lacks permission
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: FORBIDDEN
+              message: You do not have permission to perform this action
+              requestId: 3f1c2d1e-5a0b-4c43-9a43-0f2f6f3a9b11
+    NotFound:
+      description: Not found (or belongs to another organization)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: NOT_FOUND
+              message: Resource not found
+              requestId: 3f1c2d1e-5a0b-4c43-9a43-0f2f6f3a9b11
+    RateLimited:
+      description: Too many attempts (20/min per IP on auth endpoints)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: RATE_LIMITED
+              message: Too many attempts, try again later
+              requestId: 3f1c2d1e-5a0b-4c43-9a43-0f2f6f3a9b11
+    VersionConflict:
+      description: 'Stale version: the claim changed since you read it.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: VERSION_CONFLICT
+              message: This claim was changed by someone else. Reload and try again.
+              requestId: 3f1c2d1e-5a0b-4c43-9a43-0f2f6f3a9b11
+              details:
+                currentVersion: 4
+    Conflict:
+      description: 'Conflict: VERSION_CONFLICT, ALREADY_DECIDED, ALREADY_SETTLED, DUPLICATE_CLAIM, ALREADY_ISSUED, REQUEST_IN_PROGRESS'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unprocessable:
+      description: Business rule violation (e.g. NOT_ELIGIBLE with details.reasons, EXCEEDS_PAYABLE, INVALID_TRANSITION, KYC_REQUIRED)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'

@@ -1,0 +1,25 @@
+InsureCore backup + restore drill (real run, sandbox, 2026-12-20 09:29 UTC)
+Database: local PostgreSQL 16 with the seeded synthetic demo data (npm run migrate && npm run seed)
+
+$ BACKUP_DATABASE_URL=postgres://app:***@localhost:5432/app_seedtest BACKUP_PASSPHRASE=*** ./infra/backup.sh
+backup ok: /tmp/drill/backups/insurecore-20261220T092954Z.dump.gpg (32K), sha256 91bd4e76c8460f17…
+
+$ file insurecore-20261220T092954Z.dump.gpg
+PGP symmetric key encrypted data - AES with 256-bit key salted & iterated - SHA512 .
+$ ls -l backups      (umask 077: owner-only)
+-rw------- 1 root root 30737 insurecore-20261220T092954Z.dump.gpg
+-rw------- 1 root root   122 insurecore-20261220T092954Z.dump.gpg.sha256
+$ gpg --decrypt --passphrase wrong ...
+wrong passphrase: decryption refused
+
+$ SOURCE_DATABASE_URL=... RESTORE_ADMIN_URL=... BACKUP_PASSPHRASE=*** ./infra/restore-verify.sh backups/insurecore-20261220T092954Z.dump.gpg
+checksum ok
+organizations live=2 restored=2
+users live=9 restored=9
+policies live=3 restored=3
+claims live=6 restored=6
+claim_decisions live=3 restored=3
+payments live=2 restored=2
+claim_documents live=9 restored=9
+audit_logs live=41 restored=41
+RESTORE DRILL PASSED: all row counts match

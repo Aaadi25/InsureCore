@@ -1,0 +1,14 @@
+# Code owners must approve changes to these paths (enable "Require review from Code Owners" in branch protection).
+# Replace @your-github-user with your real GitHub handle (or a team such as @org/underwriting) after you push.
+*                                        @your-github-user
+# Rating and eligibility rules: reviewed changes only (Assessment 10)
+/analytics-py/analytics_core/rating.py   @your-github-user
+/analytics-py/analytics_core/eligibility.py @your-github-user
+/api/src/domain/                         @your-github-user
+/rules/                                  @your-github-user
+# Claims money path (capstone) and database migrations
+/api/src/modules/insurance/              @your-github-user
+/api/migrations/                         @your-github-user
+# Delivery pipeline and infrastructure
+/.github/                                @your-github-user
+/infra/                                  @your-github-user

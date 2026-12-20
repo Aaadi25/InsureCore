@@ -1,0 +1,22 @@
+Restricted database role check (real run, sandbox, 2026-12-20, local PostgreSQL 16 with seeded demo data)
+
+$ psql "$OWNER_URL" -v app_password="'***'" -f infra/db-least-privilege.sql
+$ export U=postgres://insurecore_app:***@localhost:5432/app_seedtest
+
+$ psql $U -tAc "SELECT count(*) FROM claims"
+6
+$ psql $U -c "UPDATE audit_logs SET action='x' WHERE id=1"
+ERROR:  permission denied for table audit_logs
+$ psql $U -c "DELETE FROM claim_decisions"
+ERROR:  permission denied for table claim_decisions
+$ psql $U -c "CREATE TABLE hack(id int)"
+ERROR:  permission denied for schema public
+$ psql $U -c "TRUNCATE payments"
+ERROR:  permission denied for table payments
+$ psql $U -c "UPDATE claims SET description=description WHERE false"
+UPDATE 0
+
+API started with DATABASE_URL pointing at insurecore_app, then (finance officer):
+POST /claims/<approved claim>/settlement  Idempotency-Key: drill-key-1  -> 201 {"data":{"declined":false,...}}
+POST /claims/<same claim>/settlement      Idempotency-Key: drill-key-2  -> 409 {"error":{"code":"ALREADY_SETTLED",...}}
+=> the application works normally with the restricted role.

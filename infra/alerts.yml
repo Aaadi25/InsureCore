@@ -1,0 +1,41 @@
+# Prometheus alert rules (load with rule_files). Thresholds are starting points: tune after observing real traffic.
+groups:
+  - name: insurecore
+    rules:
+      - alert: ApiErrorRateHigh
+        expr: sum(rate(http_requests_total{status=~"5.."}[5m])) / sum(rate(http_requests_total[5m])) > 0.05
+        for: 5m
+        annotations: { summary: "More than 5% of API requests fail", runbook: "docs/INCIDENTS.md" }
+      - alert: AiErrorRateHigh
+        expr: sum(rate(ai_requests_total{status="error"}[5m])) / clamp_min(sum(rate(ai_requests_total[5m])), 0.001) > 0.1
+        for: 5m
+        annotations: { summary: "AI error rate above 10%: provider outage? Set AI_ENABLED=false to contain.", runbook: "docs/INCIDENTS.md" }
+      - alert: AiLatencyP95High
+        expr: histogram_quantile(0.95, sum(rate(ai_request_duration_seconds_bucket[5m])) by (le)) > 5
+        for: 10m
+        annotations: { summary: "AI p95 latency above the 5s budget" }
+      - alert: AiFallbackInUse
+        expr: increase(ai_fallback_total[15m]) > 0
+        annotations: { summary: "Primary AI provider failing; traffic is on the fallback" }
+      - alert: AiBudgetExhausted
+        expr: increase(ai_budget_blocked_total[1h]) > 0
+        annotations: { summary: "An organization hit its daily AI token budget (cost spike or abuse?)" }
+      - alert: AiRetrievalQualityDrop
+        expr: histogram_quantile(0.5, sum(rate(ai_retrieval_top_score_bucket[1h])) by (le)) < 0.2
+        for: 1h
+        annotations: { summary: "Median best-retrieval score is low: stale index or embedding version mismatch? Run /ai/reindex" }
+      - alert: AiUnsafeToolBlocked
+        expr: increase(ai_tool_calls_total{outcome="blocked"}[15m]) > 3
+        annotations: { summary: "Repeated blocked tool proposals: possible prompt-injection attempt; review audit log action ai.agent.blocked" }
+      - alert: ClaimVersionConflictsSpike
+        expr: increase(version_conflicts_total[10m]) > 50
+        annotations: { summary: "Unusual number of stale claim/policy updates (two officers acting on the same claim?)" }
+      - alert: DocumentAccessDeniedSpike
+        expr: sum(increase(http_requests_total{route=~".*documents.*", status=~"403|404"}[10m])) > 20
+        annotations: { summary: "Many denied evidence-document reads: possible unauthorized access attempt. Check audit_logs action claim.document.read outcome=denied", runbook: "docs/INCIDENTS.md#4-unauthorized-document-access" }
+      - alert: SettlementDuplicateAttempts
+        expr: sum(increase(http_requests_total{route=~".*settlement.*", status="409"}[15m])) > 10
+        annotations: { summary: "Repeated duplicate settlement attempts (blocked). Check client retries and who is sending them.", runbook: "docs/INCIDENTS.md#1-duplicate-settlement" }
+      - alert: PaymentProviderFailing
+        expr: sum(increase(http_requests_total{route=~".*(settlement|pay).*", status=~"402|503"}[15m])) > 5
+        annotations: { summary: "Payment sandbox declines/outage. Claims stay approved; retries with the same key are safe.", runbook: "docs/INCIDENTS.md#5-failed-claim-workflow-dependency-outage" }

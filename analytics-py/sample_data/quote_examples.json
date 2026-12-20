@@ -1,0 +1,215 @@
+[
+  {
+    "name": "motor standard (seed policy)",
+    "input": {
+      "line": "motor",
+      "rule_version": "v1",
+      "sum_insured": "20000",
+      "term_months": 12,
+      "age": 41,
+      "risk": {
+        "vehicleAgeYears": 3,
+        "annualKm": 12000
+      },
+      "claims_history": 0
+    },
+    "expected": {
+      "premium": "500.00",
+      "rule_version": "v1",
+      "decision": "quoted",
+      "reasons": [],
+      "breakdown": {
+        "base": "500.00",
+        "age_band": "1.00",
+        "term_12m": "1.00"
+      }
+    }
+  },
+  {
+    "name": "motor young driver, old high-mileage car",
+    "input": {
+      "line": "motor",
+      "rule_version": "v1",
+      "sum_insured": "8000",
+      "term_months": 12,
+      "age": 22,
+      "risk": {
+        "vehicleAgeYears": 12,
+        "annualKm": 25000
+      },
+      "claims_history": 1
+    },
+    "expected": {
+      "premium": "389.62",
+      "rule_version": "v1",
+      "decision": "quoted",
+      "reasons": [],
+      "breakdown": {
+        "base": "200.00",
+        "age_band": "1.40",
+        "old_vehicle": "1.15",
+        "high_mileage": "1.10",
+        "claims_history": "1.10",
+        "term_12m": "1.00"
+      }
+    }
+  },
+  {
+    "name": "motor same risk under v2 rules",
+    "input": {
+      "line": "motor",
+      "rule_version": "v2",
+      "sum_insured": "20000",
+      "term_months": 12,
+      "age": 41,
+      "risk": {
+        "vehicleAgeYears": 3,
+        "annualKm": 12000
+      },
+      "claims_history": 0
+    },
+    "expected": {
+      "premium": "540.00",
+      "rule_version": "v2",
+      "decision": "quoted",
+      "reasons": [],
+      "breakdown": {
+        "base": "540.00",
+        "age_band": "1.00",
+        "term_12m": "1.00"
+      }
+    }
+  },
+  {
+    "name": "home wooden in flood zone, 6 months",
+    "input": {
+      "line": "home",
+      "rule_version": "v1",
+      "sum_insured": "350000",
+      "term_months": 6,
+      "age": 50,
+      "risk": {
+        "construction": "wood",
+        "floodZone": true
+      },
+      "claims_history": 0
+    },
+    "expected": {
+      "premium": "675.68",
+      "rule_version": "v1",
+      "decision": "quoted",
+      "reasons": [],
+      "breakdown": {
+        "base": "630.00",
+        "age_band": "1.00",
+        "wood_construction": "1.30",
+        "flood_zone": "1.50",
+        "term_6m": "0.55"
+      }
+    }
+  },
+  {
+    "name": "health smoker 67",
+    "input": {
+      "line": "health",
+      "rule_version": "v1",
+      "sum_insured": "50000",
+      "term_months": 12,
+      "age": 67,
+      "risk": {
+        "smoker": true
+      },
+      "claims_history": 0
+    },
+    "expected": {
+      "premium": "3500.00",
+      "rule_version": "v1",
+      "decision": "quoted",
+      "reasons": [],
+      "breakdown": {
+        "base": "1750.00",
+        "age_band": "1.25",
+        "smoker": "1.60",
+        "term_12m": "1.00"
+      }
+    }
+  },
+  {
+    "name": "travel high-risk destination, minimum premium",
+    "input": {
+      "line": "travel",
+      "rule_version": "v1",
+      "sum_insured": "5000",
+      "term_months": 6,
+      "age": 30,
+      "risk": {
+        "destinationRisk": "high"
+      },
+      "claims_history": 0
+    },
+    "expected": {
+      "premium": "50.00",
+      "rule_version": "v1",
+      "decision": "quoted",
+      "reasons": [],
+      "breakdown": {
+        "base": "20.00",
+        "age_band": "1.00",
+        "destination_high": "1.80",
+        "term_6m": "0.55"
+      }
+    }
+  },
+  {
+    "name": "referred: sum insured above automatic limit",
+    "input": {
+      "line": "home",
+      "rule_version": "v1",
+      "sum_insured": "2500000",
+      "term_months": 12,
+      "age": 45,
+      "risk": {
+        "construction": "brick",
+        "floodZone": false
+      },
+      "claims_history": 0
+    },
+    "expected": {
+      "premium": "4500.00",
+      "rule_version": "v1",
+      "decision": "referred",
+      "reasons": [
+        "sum insured above automatic limit"
+      ],
+      "breakdown": {
+        "base": "4500.00",
+        "age_band": "1.00",
+        "term_12m": "1.00"
+      }
+    }
+  },
+  {
+    "name": "declined: under 18",
+    "input": {
+      "line": "motor",
+      "rule_version": "v1",
+      "sum_insured": "5000",
+      "term_months": 12,
+      "age": 17,
+      "risk": {
+        "vehicleAgeYears": 1,
+        "annualKm": 1000
+      },
+      "claims_history": 0
+    },
+    "expected": {
+      "premium": "0.01",
+      "rule_version": "v1",
+      "decision": "declined",
+      "reasons": [
+        "applicant under 18"
+      ],
+      "breakdown": {}
+    }
+  }
+]
